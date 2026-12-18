@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtGui import QAction, QIcon
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 
 from ssh_config_gui.config_io import HostEntry
 from ssh_config_gui.theme import APP_NAME, make_app_icon
@@ -62,7 +62,7 @@ class TrayController:
         self._menu.addSeparator()
 
         quit_action = QAction("Quit", self._menu)
-        quit_action.triggered.connect(self.quit_application)
+        quit_action.triggered.connect(self.window.quit_application)
         self._menu.addAction(quit_action)
 
     def _add_ssh_hosts_menu(self) -> None:
@@ -150,8 +150,3 @@ class TrayController:
             2000,
         )
         return True
-
-    def quit_application(self) -> None:
-        if not self.window.confirm_quit():
-            return
-        QApplication.quit()

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from ssh_config_gui.ssh_keys import KeyPair, SshTarget, list_key_pairs, swap_host_keys
+from ssh_config_gui.ui_helpers import show_status
 
 
 class KeySwapDialog(QDialog):
@@ -110,6 +111,11 @@ class KeySwapDialog(QDialog):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
+        show_status(
+            self,
+            f"Swapping keys on {self.target.label}…",
+            0,
+        )
         try:
             self.result_message = swap_host_keys(
                 target=self.target,
@@ -121,8 +127,10 @@ class KeySwapDialog(QDialog):
                 password_prompt=self._password_prompt,
             )
         except (OSError, ValueError, RuntimeError) as exc:
+            show_status(self, f"Key swap failed: {exc}")
             QMessageBox.critical(self, "Key swap failed", str(exc))
             return
 
+        show_status(self, self.result_message or "Keys swapped")
         self.new_key = new_key
         self.accept()

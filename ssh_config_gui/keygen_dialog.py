@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from ssh_config_gui.ssh_keys import generate_key_pair
+from ssh_config_gui.ui_helpers import show_status
 
 
 class KeygenDialog(QDialog):
@@ -55,6 +56,7 @@ class KeygenDialog(QDialog):
         if not name:
             QMessageBox.warning(self, "Missing name", "Enter a key file name.")
             return
+        show_status(self, f"Generating key {name}…", 0)
         try:
             generate_key_pair(
                 name,
@@ -70,8 +72,10 @@ class KeygenDialog(QDialog):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
+                show_status(self, "Key generation cancelled")
                 return
             try:
+                show_status(self, f"Overwriting key {name}…", 0)
                 generate_key_pair(
                     name,
                     key_type=self.type_combo.currentText(),
@@ -80,11 +84,14 @@ class KeygenDialog(QDialog):
                     force=True,
                 )
             except (OSError, ValueError, RuntimeError) as exc2:
+                show_status(self, f"Key generation failed: {exc2}")
                 QMessageBox.critical(self, "Could not generate key", str(exc2))
                 return
         except (OSError, ValueError, RuntimeError) as exc:
+            show_status(self, f"Key generation failed: {exc}")
             QMessageBox.critical(self, "Could not generate key", str(exc))
             return
 
         self.generated_name = name
+        show_status(self, f"Generated key {name}")
         self.accept()

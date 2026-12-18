@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QFileDialog,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -17,12 +16,12 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
-    QSplitter,
     QVBoxLayout,
     QWidget,
 )
 
-from ssh_config_gui.ui_helpers import content_card_with_form
+from ssh_config_gui.ui_helpers import GripSplitter, content_card_with_form, make_search_edit, show_status
+from ssh_config_gui.theme import make_plus_icon, make_trash_icon
 from ssh_config_gui.aws_config_io import (
     AwsFileKind,
     AwsIniFile,
@@ -78,32 +77,28 @@ class AwsFilePanel(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
 
-        path_row = QHBoxLayout()
-        path_lbl = QLabel("File")
-        path_lbl.setObjectName("pathLabel")
-        path_row.addWidget(path_lbl)
-        self.path_edit = QLineEdit()
-        self.path_edit.setReadOnly(True)
-        path_row.addWidget(self.path_edit, stretch=1)
-        browse_btn = QPushButton("Open…")
-        browse_btn.clicked.connect(self._choose_file)
-        path_row.addWidget(browse_btn)
-        root.addLayout(path_row)
-
-        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter = GripSplitter(Qt.Orientation.Horizontal)
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(QLabel("Profiles"))
+        self.profile_search = make_search_edit("Search profiles…")
+        self.profile_search.textChanged.connect(lambda _text: self._apply_profile_filter())
+        left_layout.addWidget(self.profile_search)
         self.profile_list = QListWidget()
         self.profile_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.profile_list.currentRowChanged.connect(self._on_profile_selected)
         left_layout.addWidget(self.profile_list)
 
         btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
         add_btn = QPushButton("Add profile")
+        add_btn.setIcon(make_plus_icon())
+        add_btn.setIconSize(QSize(16, 16))
         add_btn.clicked.connect(self._add_profile)
         remove_btn = QPushButton("Remove")
+        remove_btn.setIcon(make_trash_icon())
+        remove_btn.setIconSize(QSize(16, 16))
         remove_btn.clicked.connect(self._remove_profile)
         btn_row.addWidget(add_btn)
         btn_row.addWidget(remove_btn)
@@ -111,8 +106,9 @@ class AwsFilePanel(QWidget):
         splitter.addWidget(left)
 
         right = QWidget()
+        right.setMinimumWidth(440)
         right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setContentsMargins(0, 0, 4, 0)
         form_group, form, _scroll = content_card_with_form("Profile settings")
 
         self.name_edit = QLineEdit()
@@ -124,9 +120,10 @@ class AwsFilePanel(QWidget):
         for key, placeholder, secret in self._field_defs:
             if key == "output" and self.kind == "config":
                 combo = QComboBox()
-                combo.setEditable(True)
-                combo.addItems(["json", "text", "table", "yaml"])
-                combo.currentTextChanged.connect(self._on_form_edited)
+                combo.addItem("(default)", "")
+                for option in ("json", "text", "table", "yaml"):
+                    combo.addItem(option, option)
+                combo.currentIndexChanged.connect(self._on_form_edited)
                 self._edits[key] = combo  # type: ignore[assignment]
                 form.add_row(key, combo)
                 continue
@@ -152,6 +149,7 @@ class AwsFilePanel(QWidget):
         root.addWidget(splitter, stretch=1)
 
         action_row = QHBoxLayout()
+        action_row.setContentsMargins(0, 8, 4, 0)
         reload_btn = QPushButton("Reload")
         reload_btn.setObjectName("ghostButton")
         reload_btn.clicked.connect(self.reload)
@@ -186,51 +184,51 @@ class AwsFilePanel(QWidget):
             if answer != QMessageBox.StandardButton.Yes:
                 return None
 
+        show_status(self, f"Loading AWS {self.kind} from {self.file_path}…", 0)
         try:
             self.data = load_aws_ini(self.file_path, self.kind)
         except OSError as exc:
+            show_status(self, f"AWS {self.kind} load failed: {exc}")
             QMessageBox.critical(self, f"Could not load AWS {self.kind}", str(exc))
             return None
 
-        self.path_edit.setText(str(self.file_path))
         self._refresh_profile_list()
         self._set_dirty(False)
         label = "config" if self.kind == "config" else "credentials"
         extra = len(self.data.other_sections)
         extra_msg = f", {extra} other section(s) preserved" if extra else ""
-        return f"AWS {label}: loaded {len(self.data.profiles)} profile(s){extra_msg}"
+        message = f"AWS {label}: loaded {len(self.data.profiles)} profile(s){extra_msg}"
+        show_status(self, message)
+        return message
 
     def save(self) -> str | None:
         if not self._apply_form_to_current_profile(silent=False):
             return None
+        show_status(self, f"Saving AWS {self.kind} to {self.file_path}…", 0)
         try:
             save_aws_ini(self.data, self.file_path, self.kind, backup=True)
         except OSError as exc:
+            show_status(self, f"AWS {self.kind} save failed: {exc}")
             QMessageBox.critical(self, f"Could not save AWS {self.kind}", str(exc))
             return None
         self._set_dirty(False)
         backup = self.file_path.with_suffix(self.file_path.suffix + ".bak")
         label = "config" if self.kind == "config" else "credentials"
-        return f"AWS {label}: saved (backup {backup.name})"
+        message = f"AWS {label}: saved (backup {backup.name})"
+        show_status(self, message)
+        return message
+
+    def set_file_path(self, path: Path) -> None:
+        new_path = path.expanduser()
+        if str(new_path) == str(self.file_path):
+            return
+        self.file_path = new_path
+        self.reload()
 
     def save_if_dirty(self) -> bool:
         if not self._dirty:
             return True
         return self.save() is not None
-
-    def _choose_file(self) -> None:
-        start = str(self.file_path.parent) if self.file_path.parent.exists() else str(Path.home())
-        title = "Open AWS config" if self.kind == "config" else "Open AWS credentials"
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            title,
-            start,
-            "AWS files (config credentials);;All files (*)",
-        )
-        if not path:
-            return
-        self.file_path = Path(path)
-        self.reload()
 
     def _refresh_profile_list(self) -> None:
         row = self.profile_list.currentRow()
@@ -243,11 +241,45 @@ class AwsFilePanel(QWidget):
             text = profile.name if not subtitle else f"{profile.name}  —  {subtitle}"
             self.profile_list.addItem(QListWidgetItem(text))
         self.profile_list.blockSignals(False)
+        self._apply_profile_filter(prefer_row=row)
 
-        if self.data.profiles:
-            pick = row if 0 <= row < len(self.data.profiles) else 0
-            self.profile_list.setCurrentRow(pick)
+    def _profile_matches_filter(self, profile: AwsProfile, query: str) -> bool:
+        if not query:
+            return True
+        parts = [profile.name]
+        for key in ("region", "role_arn", "source_profile", "sso_account_id", "sso_role_name", "aws_access_key_id"):
+            value = profile.get(key)
+            if value:
+                parts.append(value)
+        return query in " ".join(parts).lower()
+
+    def _apply_profile_filter(self, prefer_row: int | None = None) -> None:
+        query = self.profile_search.text().strip().lower()
+        current = self.profile_list.currentRow() if prefer_row is None else prefer_row
+        first_visible = -1
+        for i in range(self.profile_list.count()):
+            item = self.profile_list.item(i)
+            if item is None or i >= len(self.data.profiles):
+                continue
+            visible = self._profile_matches_filter(self.data.profiles[i], query)
+            item.setHidden(not visible)
+            if visible and first_visible < 0:
+                first_visible = i
+
+        if self.profile_list.count() == 0:
+            self._clear_form()
+            return
+
+        if 0 <= current < self.profile_list.count():
+            item = self.profile_list.item(current)
+            if item is not None and not item.isHidden():
+                self.profile_list.setCurrentRow(current)
+                return
+
+        if first_visible >= 0:
+            self.profile_list.setCurrentRow(first_visible)
         else:
+            self.profile_list.clearSelection()
             self._clear_form()
 
     def _current_profile(self) -> AwsProfile | None:
@@ -268,7 +300,6 @@ class AwsFilePanel(QWidget):
         for key, widget in self._edits.items():
             if isinstance(widget, QComboBox):
                 widget.setCurrentIndex(0)
-                widget.setCurrentText("")
             else:
                 widget.clear()
         self._loading_form = False
@@ -279,7 +310,12 @@ class AwsFilePanel(QWidget):
         for key, widget in self._edits.items():
             value = profile.get(key)
             if isinstance(widget, QComboBox):
-                widget.setCurrentText(value)
+                index = widget.findData(value)
+                if index < 0 and value:
+                    # Preserve uncommon values from the file.
+                    widget.addItem(value, value)
+                    index = widget.count() - 1
+                widget.setCurrentIndex(index if index >= 0 else 0)
             else:
                 widget.setText(value)
         self._loading_form = False
@@ -287,6 +323,9 @@ class AwsFilePanel(QWidget):
     def _widget_value(self, key: str) -> str:
         widget = self._edits[key]
         if isinstance(widget, QComboBox):
+            data = widget.currentData()
+            if isinstance(data, str):
+                return data.strip()
             return widget.currentText().strip()
         return widget.text().strip()
 
@@ -340,6 +379,7 @@ class AwsFilePanel(QWidget):
             n += 1
 
         self.data.profiles.append(AwsProfile(name=candidate))
+        self.profile_search.clear()
         self._refresh_profile_list()
         self.profile_list.setCurrentRow(len(self.data.profiles) - 1)
         self.name_edit.setFocus()
